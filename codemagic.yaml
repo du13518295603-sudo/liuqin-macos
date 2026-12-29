@@ -47,6 +47,23 @@ workflows:
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh sources
 
+      - name: Install GNU make 4.4 for BaseTools
+        script: |
+          set -eo pipefail
+          T="$HOME/mipad/tools"
+          export MAMBA_ROOT_PREFIX="$T/mamba" CONDA_PKGS_DIRS="$T/mamba/pkgs"
+          test -x "$T/bin/micromamba"
+          "$T/bin/micromamba" install -y -q --no-rc -p "$T/env" -c conda-forge --override-channels "make=4.4" \
+            || "$T/bin/micromamba" install -y -q --no-rc -p "$T/env" -c conda-forge --override-channels make
+          test -x "$T/env/bin/make"
+          MV=$("$T/env/bin/make" --version | sed -n '1p')
+          echo "make: $MV"
+          case "$MV" in
+            "GNU Make 4."*) ;;
+            *) echo "error: EDK II needs GNU make 4.3+ for its '&:' grouped rule; found $MV" >&2; exit 1 ;;
+          esac
+          echo "GNU make 4.x installed; tools/env/bin comes before /usr/bin in build-mac.sh"
+
       - name: Install liuqin UEFI overlay
         script: |
           set -eo pipefail
@@ -90,8 +107,37 @@ workflows:
       - name: Step pack
         script: |
           set -eo pipefail
+          MPC="$HOME/mipad/tools/bin:$HOME/mipad/tools/env/bin:$HOME/mipad/tools/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          echo "=== make resolution check, the make build-mac.sh will use ==="
+          echo "resolved make: $(env PATH="$MPC" bash -c 'command -v make')"
+          MV=$(env PATH="$MPC" make --version | sed -n '1p')
+          echo "make version: $MV"
+          case "$MV" in
+            "GNU Make 4."*) ;;
+            *) echo "error: EDK II BaseTools needs GNU make 4.3+ for the '&:' grouped rule; without it dlg is run once per target in parallel and writes VfrLexer.cpp several times at once, which is the null-character / expected '}' failure" >&2; exit 1 ;;
+          esac
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh pack 0.1.5
+          echo "=== generated lexer sanity check ==="
+          for d in "$HOME"/mipad/UniXNU/out/feeds/mu_basecore-*; do
+            f="$d/BaseTools/Source/C/VfrCompile/VfrLexer.cpp"
+            [ -f "$f" ] || continue
+            SIZE=$(wc -c < "$f" | tr -d " ")
+            NSIZE=$(LC_ALL=C tr -d '\000' < "$f" | wc -c | tr -d " ")
+            echo "VfrLexer.cpp bytes=$SIZE without-NUL=$NSIZE"
+            if [ "$SIZE" != "$NSIZE" ]; then
+              echo "error: generated VfrLexer.cpp has NUL holes (concurrent dlg writes)" >&2
+              exit 1
+            fi
+            if [ "$SIZE" -lt 600000 ]; then
+              echo "error: generated VfrLexer.cpp is truncated ($SIZE bytes)" >&2
+              exit 1
+            fi
+            if [ ! -x "$d/BaseTools/Source/C/bin/VfrCompile" ]; then
+              echo "error: VfrCompile was not built" >&2
+              exit 1
+            fi
+          done
           echo "=== pack contents ==="
           du -sh "$HOME/mipad/pack/0.1.5"
           ls -lh "$HOME/mipad/pack/0.1.5"
