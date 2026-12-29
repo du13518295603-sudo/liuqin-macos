@@ -1,0 +1,80 @@
+workflows:
+  liuqin-csot:
+    name: liuqin macOS 27.3 CSOT 8GB
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: 27.3
+    cache:
+      cache_paths:
+        - $HOME/mipad/tools
+    scripts:
+      - name: Clone and switch to CSOT panel
+        script: |
+          set -euo pipefail
+          xcodebuild -version || true
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          mkdir -p "$HOME/mipad"
+          cd "$HOME/mipad"
+          rm -rf source
+          git clone https://github.com/Dimerry/xiaomi-pad-6pro-2-macos.git source
+          cd source
+          sed -i '' 's/"touch-fw=1"/"touch-fw=0"/' board.toml
+          sed -i '' 's/novatek_nt36532_m81_fw_tm\.bin/novatek_nt36532_m81_fw_csot.bin/' firmware/StartStage/head.S
+          sed -i '' "s/if 'touch-fw=1' not in/if 'touch-fw=0' not in/" scripts/check-liuqin.py
+          sed -i '' "s/Tianma touch-fw=1 kernel argument missing/CSOT touch-fw=0 kernel argument missing/" scripts/check-liuqin.py
+          echo "=== board.toml touch ==="
+          grep -n 'touch' board.toml || true
+          echo "=== head.S incbin ==="
+          grep -n 'incbin' firmware/StartStage/head.S || true
+          echo "=== check-liuqin ==="
+          grep -n 'touch-fw=0' scripts/check-liuqin.py || true
+
+      - name: Step tools
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh tools
+
+      - name: Step sources
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh sources
+
+      - name: Step images
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh images
+
+      - name: Step driver
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh driver
+
+      - name: Step system
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh system
+
+      - name: Step pack
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          scripts/build-mac.sh pack 0.1.5
+
+      - name: Build installer.img
+        script: |
+          set -euo pipefail
+          cd "$HOME/mipad/source"
+          python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_basecore-8f10084c installer.img
+          ls -lh installer.img
+
+    artifacts:
+      - $HOME/mipad/source/installer.img
+      - $HOME/mipad/source/pack/0.1.5
+      - $HOME/mipad/source/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.img
+      - $HOME/mipad/source/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.json
