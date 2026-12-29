@@ -51,12 +51,6 @@ workflows:
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh images
 
-      - name: Step driver
-        script: |
-          set -eo pipefail
-          cd "$HOME/mipad/source"
-          bash scripts/build-mac.sh driver
-
       - name: Step prepare defconfig and signed root policies
         script: |
           set -eo pipefail
