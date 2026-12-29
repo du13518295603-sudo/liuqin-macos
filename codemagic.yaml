@@ -8,13 +8,13 @@ workflows:
     cache:
       cache_paths:
         - $HOME/mipad/tools
+        - $HOME/mipad/UniXNU/out/ipsw
     scripts:
       - name: Clone and switch to CSOT panel
         script: |
           set -eo pipefail
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
           echo "DEVELOPER_DIR=$DEVELOPER_DIR"
-          ls "$DEVELOPER_DIR/Platforms" || true
           mkdir -p "$HOME/mipad"
           cd "$HOME/mipad"
           rm -rf source
@@ -24,12 +24,14 @@ workflows:
           sed -i '' 's/novatek_nt36532_m81_fw_tm\.bin/novatek_nt36532_m81_fw_csot.bin/' firmware/StartStage/head.S
           sed -i '' "s/if 'touch-fw=1' not in/if 'touch-fw=0' not in/" scripts/check-liuqin.py
           sed -i '' "s/Tianma touch-fw=1 kernel argument missing/CSOT touch-fw=0 kernel argument missing/" scripts/check-liuqin.py
-          echo "=== board.toml touch ==="
+          echo "=== board.toml touch lines ==="
           grep -n 'touch' board.toml || true
           echo "=== head.S incbin ==="
           grep -n 'incbin' firmware/StartStage/head.S || true
-          echo "=== check-liuqin ==="
+          echo "=== check-liuqin touch checks ==="
           grep -n 'touch-fw' scripts/check-liuqin.py || true
+          echo "=== novatek firmware files ==="
+          ls -l firmware/novatek/ || true
 
       - name: Step tools
         script: |
@@ -55,6 +57,18 @@ workflows:
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh driver
 
+      - name: Step prepare defconfig and signed root policies
+        script: |
+          set -eo pipefail
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+          export UNIXNU_ROOT="$HOME/mipad/UniXNU"
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH="$HOME/mipad/tools/bin:$HOME/mipad/tools/env/bin:$HOME/mipad/tools/cargo/bin:$HOME/mipad/tools/mtools/bin:$HOME/mipad/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+          cd "$HOME/mipad/source"
+          python3 scripts/prepare-macos-install.py --page-size 16k
+          echo "=== hashes.bin check ==="
+          find "$HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/tree/build" -name hashes.bin -type f -print || true
+
       - name: Step system
         script: |
           set -eo pipefail
@@ -66,16 +80,26 @@ workflows:
           set -eo pipefail
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh pack 0.1.5
+          echo "=== pack contents ==="
+          ls -lh "$HOME/mipad/pack/0.1.5" || true
 
       - name: Build installer.img
         script: |
           set -eo pipefail
+          export PATH="$HOME/mipad/tools/bin:$HOME/mipad/tools/env/bin:/usr/bin:/bin:/usr/sbin:/sbin"
           cd "$HOME/mipad/source"
-          python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_basecore-8f10084c installer.img
-          ls -lh installer.img
+          EDK2_DIR="$HOME/mipad/UniXNU/out/feeds/mu_basecore-8f10084c"
+          if [ ! -d "$EDK2_DIR" ]; then
+            EDK2_DIR=$(ls -d "$HOME"/mipad/UniXNU/out/feeds/mu_basecore-* 2>/dev/null | head -n 1)
+          fi
+          echo "EDK2_DIR=$EDK2_DIR"
+          [ -n "$EDK2_DIR" ] && [ -d "$EDK2_DIR" ] || { echo "no edk2 feed found"; exit 1; }
+          python3 scripts/build-installer.py --pack "$HOME/mipad/pack/0.1.5" --edk2 "$EDK2_DIR" "$HOME/mipad/source/installer.img"
+          ls -lh "$HOME/mipad/source/installer.img"
+          shasum -a 256 "$HOME/mipad/source/installer.img"
 
     artifacts:
       - $HOME/mipad/source/installer.img
-      - $HOME/mipad/source/pack/0.1.5
-      - $HOME/mipad/source/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.img
-      - $HOME/mipad/source/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.json
+      - $HOME/mipad/pack/0.1.5
+      - $HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.img
+      - $HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.json
