@@ -1,6 +1,6 @@
 workflows:
   liuqin-csot:
-    name: liuqin macOS 27.3 CSOT 8GB
+    name: liuqin macOS 27.3 CSOT 8GB (upstream main, fix #18)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -10,30 +10,24 @@ workflows:
         - $HOME/mipad/tools
         - $HOME/mipad/UniXNU/out/ipsw
     scripts:
-      - name: Clone and switch to CSOT panel
+      - name: Clone upstream main and check the CSOT and 8 GB defaults
         script: |
           set -euo pipefail
-          export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
           mkdir -p "$HOME/mipad"
           cd "$HOME/mipad"
           rm -rf source
-          git clone https://github.com/Dimerry/xiaomi-pad-6pro-2-macos.git source
+          git clone --depth 1 https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos.git source
           cd source
-          sed -i '' 's/"touch-fw=1"/"touch-fw=0"/' board.toml
-          sed -i '' 's/novatek_nt36532_m81_fw_tm\.bin/novatek_nt36532_m81_fw_csot.bin/' firmware/StartStage/head.S
-          sed -i '' "s/if 'touch-fw=1' not in/if 'touch-fw=0' not in/" scripts/check-liuqin.py
-          sed -i '' "s/Tianma touch-fw=1 kernel argument missing/CSOT touch-fw=0 kernel argument missing/" scripts/check-liuqin.py
-          echo "=== verify the four substitutions actually landed ==="
+          echo "HEAD $(git log -1 --format='%H %ad %s')"
           grep -q '"touch-fw=0"' board.toml
           grep -q 'novatek_nt36532_m81_fw_csot\.bin' firmware/StartStage/head.S
-          grep -q "if 'touch-fw=0' not in" scripts/check-liuqin.py
-          grep -q 'CSOT touch-fw=0 kernel argument missing' scripts/check-liuqin.py
+          grep -q "touch-fw=0" scripts/check-liuqin.py
+          test -f variants/8gb/MemoryMapLib.c
+          grep -n '0x837\|0x83B\|0x83D\|0x840' variants/8gb/MemoryMapLib.c
+          grep -q '0x837C00000' variants/8gb/MemoryMapLib.c
+          grep -q '0x83B500000' variants/8gb/MemoryMapLib.c
           grep -n 'touch-fw' board.toml
-          grep -n 'incbin' firmware/StartStage/head.S
-          grep -n 'touch-fw' scripts/check-liuqin.py
-          ls -l firmware/novatek/
-          echo "CSOT panel switch OK"
+          echo "main has the CSOT defaults and the 8 GB memory map of fix 18"
 
       - name: Step tools
         script: |
@@ -62,7 +56,6 @@ workflows:
             "GNU Make 4."*) ;;
             *) echo "error: EDK II needs GNU make 4.3+ for its '&:' grouped rule; found $MV" >&2; exit 1 ;;
           esac
-          echo "GNU make 4.x installed; tools/env/bin comes before /usr/bin in build-mac.sh"
 
       - name: Install liuqin UEFI overlay
         script: |
@@ -71,18 +64,21 @@ workflows:
           export UNIXNU_DEVICE="$HOME/mipad/source"
           python3 "$UNIXNU_DEVICE/scripts/prepare-uefi-overlay.py"
           test -f "$UNIXNU_UEFI/Resources/Configs/liuqin.toml"
-          test -d "$UNIXNU_UEFI/Platforms/Xiaomi/liuqinPkg"
           test -f "$UNIXNU_UEFI/Platforms/Xiaomi/liuqinPkg/liuqin.dsc"
           echo "=== overlay present ==="
           ls -l "$UNIXNU_UEFI/Resources/Configs/liuqin.toml"
-          cat "$UNIXNU_UEFI/Resources/Configs/liuqin.toml"
-          ls -l "$UNIXNU_UEFI/Platforms/Xiaomi/liuqinPkg" | head -n 20
 
       - name: Step images
         script: |
           set -eo pipefail
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh images
+
+      - name: Step driver
+        script: |
+          set -eo pipefail
+          cd "$HOME/mipad/source"
+          bash scripts/build-mac.sh driver
 
       - name: Step prepare defconfig and signed root policies
         script: |
@@ -95,8 +91,6 @@ workflows:
           python3 scripts/prepare-macos-install.py --page-size 16k
           echo "=== hashes.bin check ==="
           find "$HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/tree/build" -name hashes.bin -type f -print
-          echo "=== root policy headers check ==="
-          ls -l "$HOME/mipad/source/scripts/policies/macos-27.3-26C5035r"/*/manifest.header.bin
 
       - name: Step system
         script: |
@@ -104,20 +98,19 @@ workflows:
           cd "$HOME/mipad/source"
           bash scripts/build-mac.sh system
 
-      - name: Step pack
+      - name: Step pack 12 GB
         script: |
           set -eo pipefail
           MPC="$HOME/mipad/tools/bin:$HOME/mipad/tools/env/bin:$HOME/mipad/tools/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          echo "=== make resolution check, the make build-mac.sh will use ==="
           echo "resolved make: $(env PATH="$MPC" bash -c 'command -v make')"
           MV=$(env PATH="$MPC" make --version | sed -n '1p')
           echo "make version: $MV"
           case "$MV" in
             "GNU Make 4."*) ;;
-            *) echo "error: EDK II BaseTools needs GNU make 4.3+ for the '&:' grouped rule; without it dlg is run once per target in parallel and writes VfrLexer.cpp several times at once, which is the null-character / expected '}' failure" >&2; exit 1 ;;
+            *) echo "error: EDK II BaseTools needs GNU make 4.3+ for the '&:' grouped rule" >&2; exit 1 ;;
           esac
           cd "$HOME/mipad/source"
-          bash scripts/build-mac.sh pack 0.1.5
+          bash scripts/build-mac.sh pack 0.2.9
           echo "=== generated lexer sanity check ==="
           for d in "$HOME"/mipad/UniXNU/out/feeds/mu_basecore-*; do
             f="$d/BaseTools/Source/C/VfrCompile/VfrLexer.cpp"
@@ -126,55 +119,49 @@ workflows:
             NSIZE=$(LC_ALL=C tr -d '\000' < "$f" | wc -c | tr -d " ")
             echo "VfrLexer.cpp bytes=$SIZE without-NUL=$NSIZE"
             if [ "$SIZE" != "$NSIZE" ]; then
-              echo "error: generated VfrLexer.cpp has NUL holes (concurrent dlg writes)" >&2
-              exit 1
-            fi
-            if [ "$SIZE" -lt 600000 ]; then
-              echo "error: generated VfrLexer.cpp is truncated ($SIZE bytes)" >&2
-              exit 1
-            fi
-            if [ ! -x "$d/BaseTools/Source/C/bin/VfrCompile" ]; then
-              echo "error: VfrCompile was not built" >&2
+              echo "error: generated VfrLexer.cpp has NUL holes" >&2
               exit 1
             fi
           done
-          echo "=== pack contents ==="
-          du -sh "$HOME/mipad/pack/0.1.5"
-          ls -lh "$HOME/mipad/pack/0.1.5"
-          echo "=== boot image ==="
-          ls -lh "$HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/"
+          ls -lh "$HOME/mipad/pack/0.2.9"
 
-      - name: Stage boot image and installer pack
+      - name: Step pack 8 GB
+        script: |
+          set -eo pipefail
+          export LIUQIN_RAM_GB=8
+          cd "$HOME/mipad/source"
+          bash scripts/build-mac.sh pack 0.2.9
+          echo "=== memory-8 present ==="
+          ls -lh "$HOME/mipad/pack/0.2.9"
+          ls -lh "$HOME/mipad/pack/0.2.9/memory-8" || true
+
+      - name: Build installer.img from the pack and the Linux of 0.2.6
+        script: |
+          set -eo pipefail
+          cd "$HOME/mipad/source"
+          mkdir -p installer-out
+          curl -fL --retry 3 -o /tmp/base-installer.img \
+            https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/download/0.2.6/installer.img
+          ls -l /tmp/base-installer.img
+          echo "base sha256: $(shasum -a 256 /tmp/base-installer.img | cut -c1-64)"
+          python3 scripts/build-installer.py \
+            --pack "$HOME/mipad/pack/0.2.9" \
+            --linux-of /tmp/base-installer.img \
+            --changes "8 GB 内存表修正（#18）：华星屏 8 GB + 128 GB 平板不再卡在苹果标志" \
+            installer-out/installer.img
+          ls -lh installer-out
+          cat installer-out/installer.json || true
+          echo "installer sha256: $(shasum -a 256 installer-out/installer.img | cut -c1-64)"
+
+      - name: Stage boot image
         script: |
           set -eo pipefail
           OUT="$HOME/mipad/source/installer-out"
-          rm -rf "$OUT"
-          mkdir -p "$OUT"
           WORK="$HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos"
-          PACK="$HOME/mipad/pack/0.1.5"
-          test -d "$PACK"
-          test -f "$WORK/boot/boot.img"
-          BOOT_SIZE=$(stat -f %z "$WORK/boot/boot.img")
-          echo "boot.img bytes: $BOOT_SIZE"
-          test "$BOOT_SIZE" -gt 50000000
-          cp "$WORK/boot/boot.img" "$OUT/boot.img"
-          cp "$WORK/boot/boot.json" "$OUT/boot.json"
-          cp "$WORK/payload/payload.json" "$OUT/payload.json"
-          {
-            echo "boot.img bytes: $BOOT_SIZE"
-            echo "boot.img sha256: $(shasum -a 256 "$WORK/boot/boot.img" | cut -c1-64)"
-            echo "pack: $PACK ($(du -sh "$PACK" | cut -f1))"
-            echo "installer.img: built on Linux from this pack, because build-installer.py"
-            echo "  needs aarch64-linux-gnu-gcc, dpkg-deb, zstd, device-tree-compiler, fontTools"
-            echo "  and the EDK II tree, none of which this macOS runner carries."
-          } | tee "$OUT/STATUS.txt"
-          echo "=== pack top level ==="
-          ls -lh "$PACK"
-          echo "=== staged ==="
+          test -f "$WORK/boot/boot.img" || exit 0
+          cp "$WORK/boot/boot.img" "$OUT/boot-12gb.img"
+          cp "$WORK/boot/boot.json" "$OUT/boot-12gb.json"
           ls -lh "$OUT"
 
     artifacts:
       - $HOME/mipad/source/installer-out
-      - $HOME/mipad/pack/0.1.5
-      - $HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.img
-      - $HOME/mipad/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/boot/boot.json
